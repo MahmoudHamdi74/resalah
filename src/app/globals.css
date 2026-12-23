@@ -1,0 +1,138 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root,
+[data-theme="day"] {
+  --bg: #eef4f8;
+  --surface: #ffffff;
+  --surface2: #f5f7fa;
+  --text: #10233b;
+  --muted: #55708c;
+  --border: #d9e4ec;
+  --accent: #1f6e8c;
+  --accent-soft: #e3f0f6;
+  --nav: rgba(255, 255, 255, 0.92);
+}
+[data-theme="night"] {
+  --bg: #0b1f3a;
+  --surface: #12294a;
+  --surface2: #0f2440;
+  --text: #f5f7fa;
+  --muted: #a9bccd;
+  --border: #24466e;
+  --accent: #4fa3c4;
+  --accent-soft: #17375e;
+  --nav: rgba(11, 31, 58, 0.94);
+}
+
+html {
+  scroll-behavior: smooth;
+}
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: "IBM Plex Sans Arabic", system-ui, sans-serif;
+  transition: background 0.8s ease, color 0.8s ease;
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 1.25rem;
+  transition: background 0.8s ease, border-color 0.8s ease;
+}
+.muted { color: var(--muted); }
+.accent { color: var(--accent); }
+.scripture {
+  font-family: Amiri, serif;
+  line-height: 2.2;
+}
+.chip {
+  border: 1px solid var(--border);
+  background: var(--surface2);
+  border-radius: 999px;
+  padding: 0.35rem 0.9rem;
+  font-size: 0.9rem;
+  transition: all 0.2s ease;
+}
+.chip.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+input, select {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 0.75rem;
+  padding: 0.6rem 0.9rem;
+  outline: none;
+}
+input:focus, select:focus { border-color: var(--accent); }
+
+/* Living sky */
+.sky-layer {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  transition: background 1s ease;
+}
+[data-theme="day"] .sky-layer {
+  background: linear-gradient(180deg, #bfe0f2 0%, #e8f3f9 42%, #f5f7fa 100%);
+}
+[data-theme="night"] .sky-layer {
+  background: radial-gradient(1200px 700px at 80% -10%, #17375e 0%, #0b1f3a 55%, #081830 100%);
+}
+.star {
+  position: absolute;
+  border-radius: 999px;
+  background: #eaf4fb;
+  animation: twinkle 3s ease-in-out infinite;
+}
+@keyframes twinkle {
+  0%, 100% { opacity: 0.25; transform: scale(0.85); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.shooting {
+  position: absolute;
+  width: 130px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, transparent, #ffffff);
+  transform: rotate(-24deg);
+  animation: shoot 9s ease-in-out infinite;
+  opacity: 0;
+}
+@keyframes shoot {
+  0%, 82% { opacity: 0; translate: 0 0; }
+  86% { opacity: 1; }
+  92%, 100% { opacity: 0; translate: -260px 120px; }
+}
+.cloud {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.85);
+  border-radius: 999px;
+  filter: blur(2px);
+  animation: drift 60s linear infinite;
+}
+@keyframes drift {
+  from { translate: -6vw 0; }
+  to { translate: 8vw 0; }
+}
+.sun {
+  position: absolute;
+  top: -70px;
+  width: 150px;
+  height: 150px;
+  border-radius: 999px;
+  background: radial-gradient(circle, #fff7d6 0%, #ffd97a 45%, rgba(255, 201, 92, 0) 72%);
+}
+.bird {
+  position: absolute;
+  color: #55708c;
+  animation: drift 46s linear infinite;
+  font-size: 15px;
+  letter-spacing: 6px;
+}

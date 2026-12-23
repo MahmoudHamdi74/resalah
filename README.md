@@ -20,14 +20,44 @@ npm run build
 npm run start
 ```
 
-## المتغيرات البيئية (اختيارية)
+## المتغيرات البيئية
 
-انسخ `.env.example` إلى `.env.local` واملأ ما تحتاجه:
+انسخ `.env.example` إلى `.env.local` محليًّا، وعلى Vercel ضعها في
+Project ← Settings ← Environment Variables:
 
-- `ISLAMICAPI_KEY`: مفتاح IslamicAPI لمواقيت الصلاة (خادم فقط، لا يصل للمتصفح).
+- `ISLAMICAPI_KEY` (اختياري): مفتاح IslamicAPI لمواقيت الصلاة (خادم فقط).
   بدونه تُحسب المواقيت محليًّا بمكتبة `adhan` بنفس الطريقة المصرية.
-- مفاتيح VAPID لإشعارات Web Push عند النشر على استضافة:
-  `npx web-push generate-vapid-keys`
+- `NEXT_PUBLIC_VAPID_PUBLIC_KEY` و`VAPID_PRIVATE_KEY` و`VAPID_SUBJECT`:
+  مفاتيح Web Push (`npx web-push generate-vapid-keys`). المفتاح العام آمن
+  للعرض، والخاص خادم فقط ولا يُرفع إلى Git أبدًا.
+- `DATABASE_URL`: رابط Postgres لحفظ اشتراكات الإشعارات. بدونه ترد نقاط
+  الاشتراك بـ `{ stored: false, reason: "no-database" }` ويعمل الموقع
+  بالإشعارات داخل الصفحة فقط.
+- `CRON_SECRET`: سر حماية نقاط `/api/cron/*`. Vercel Cron يرسله تلقائيًّا
+  في ترويسة `Authorization: Bearer <CRON_SECRET>`.
+
+## إشعارات Web Push والموقع مغلق (مجاني بالكامل)
+
+1. **قاعدة البيانات:** من Vercel ← مشروعك ← Storage ← Create Database ←
+   **Neon Postgres** (الخطة المجانية) واربطها بالمشروع؛ سيُضاف
+   `DATABASE_URL` تلقائيًّا. الجداول (`push_subscriptions` و`push_send_log`)
+   تُنشأ تلقائيًّا عند أول اشتراك.
+2. **مفاتيح VAPID و`CRON_SECRET`:** ضع القيم في Environment Variables على
+   Vercel ثم أعد النشر (Redeploy).
+3. **إشعار اليوم:** `vercel.json` فيه Cron يومي `0 5 * * *` UTC
+   (الساعة 07:00 بتوقيت القاهرة شتاءً، 08:00 صيفًا مع التوقيت الصيفي)
+   يستدعي `/api/cron/daily` فيرسل سنة/حديث اليوم بالتدوير من المحتوى
+   الموثّق لكل من فعّل التذكير اليومي. خطة Hobby تسمح بمرة واحدة يوميًّا
+   وبدقة ساعة تقريبًا، وهذا يكفي لإشعار اليوم.
+4. **تنبيه الأذان (كل دقيقة):** يحتاج Cron خارجي مجاني لأن Hobby لا يسمح
+   بأكثر من مرة يوميًّا. على [cron-job.org](https://cron-job.org) (حساب
+   مجاني) أنشئ مهمتين كل دقيقة:
+   - `GET https://<your-domain>/api/cron/prayer` مع ترويسة
+     `x-cron-secret: <CRON_SECRET>` (أو أضف `?secret=<CRON_SECRET>` للرابط).
+   - اختياري لاحترام وقت التذكير اليومي الذي اختاره كل مستخدم بدقة:
+     `GET https://<your-domain>/api/cron/daily?checkTime=1` بنفس الترويسة.
+   الإرسال محمي من التكرار بسجل `push_send_log`، والاشتراكات المنتهية
+   (404/410) تُحذف تلقائيًّا.
 
 ## المصادر
 
@@ -39,7 +69,9 @@ npm run start
 
 - `src/app/` — الصفحات: اليوم، القرآن، السنن، الأحاديث، الأذكار والأدعية، مصادرنا، الإشعارات
 - `src/app/api/prayer-times/` — وكيل مواقيت الصلاة (IslamicAPI أو حساب محلي)
-- `src/app/api/push/subscribe/` — هيكل اشتراك Web Push
-- `src/data/content.ts` — المحتوى الموثّق وقواعد مصادره
+- `src/app/api/push/` — اشتراك/إلغاء/تفضيلات Web Push
+- `src/app/api/cron/` — إشعار اليوم وتنبيه الأذان (محمي بـ `CRON_SECRET`)
+- `src/lib/push-db.js` و`src/lib/push-send.js` — تخزين الاشتراكات والإرسال
+- `src/data/content.js` — المحتوى الموثّق وقواعد مصادره
 - `public/data/quran-uthmani.json` — نص القرآن من تنزيل
 - `public/sw.js` — Service Worker للعمل دون اتصال والإشعارات

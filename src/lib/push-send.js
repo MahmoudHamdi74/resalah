@@ -1,0 +1,181 @@
+import webpush from "web-push";
+import { CalculationMethod, Coordinates, PrayerTimes } from "adhan";
+import { CITIES } from "@/data/cities";
+import { ITEMS } from "@/data/content";
+import { PRAYER_NAMES, PRAYER_ORDER } from "@/lib/prayer";
+import {
+  claimSend,
+  dbConfigured,
+  deleteSubscription,
+  listSubscriptions,
+} from "@/lib/push-db";
+
+/** إرسال Web Push والموقع مغلق — VAPID + web-push، بدون أي خدمة مدفوعة. */
+
+export function vapidConfigured() {
+  return Boolean(
+    process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY
+  );
+}
+
+let vapidReady = false;
+function configureVapid() {
+  if (!vapidConfigured()) return false;
+  if (!vapidReady) {
+    webpush.setVapidDetails(
+      process.env.VAPID_SUBJECT || "mailto:resalah@example.com",
+      process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY,
+      process.env.VAPID_PRIVATE_KEY
+    );
+    vapidReady = true;
+  }
+  return true;
+}
+
+export function cairoDateString(now = new Date()) {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Cairo" }).format(now);
+}
+
+export function cairoTimeString(now = new Date()) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Africa/Cairo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(now);
+}
+
+/**
+ * عنصر اليوم (سنة أو حديث) بتدوير حتمي حسب التاريخ: نفس العنصر لكل
+ * المشتركين في اليوم نفسه، ويتغير كل يوم، من المحتوى الموثّق فقط.
+ */
+export function dailyItemForDate(dateStr, items = ITEMS) {
+  const pool = items.filter((i) => i.kind === "sunnah" || i.kind === "hadith");
+  const days = Math.floor(Date.parse(`${dateStr}T00:00:00Z`) / 86400000);
+  return pool[((days % pool.length) + pool.length) % pool.length];
+}
+
+/** الصلوات التي دخل وقتها في الدقيقة الحالية. */
+export function duePrayers(times, now = new Date()) {
+  return PRAYER_ORDER.filter((key) => {
+    const at = times[key] instanceof Date ? times[key] : new Date(times[key]);
+    const diff = now.getTime() - at.getTime();
+    return diff >= 0 && diff < 60000;
+  });
+}
+
+export function cityPrayerTimes(cityId, now = new Date()) {
+  const city = CITIES.find((c) => c.id === cityId) || CITIES[0];
+  const [y, m, d] = cairoDateString(now).split("-").map(Number);
+  const pt = new PrayerTimes(
+    new Coordinates(city.lat, city.lon),
+    new Date(Date.UTC(y, m - 1, d, 12)),
+    CalculationMethod.Egyptian()
+  );
+  return {
+    city,
+    times: {
+      fajr: pt.fajr,
+      sunrise: pt.sunrise,
+      dhuhr: pt.dhuhr,
+      asr: pt.asr,
+      maghrib: pt.maghrib,
+      isha: pt.isha,
+    },
+  };
+}
+
+async function sendOne(sub, payload) {
+  try {
+    await webpush.sendNotification(
+      { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+      JSON.stringify(payload),
+      { TTL: 3600 }
+    );
+    return "sent";
+  } catch (err) {
+    if (err?.statusCode === 404 || err?.statusCode === 410) {
+      await deleteSubscription(sub.endpoint).catch(() => undefined);
+      return "expired";
+    }
+    return "failed";
+  }
+}
+
+function notReady() {
+  if (!dbConfigured()) return { ok: false, stored: false, reason: "no-database" };
+  if (!configureVapid()) return { ok: false, reason: "no-vapid" };
+  return null;
+}
+
+/**
+ * إشعار اليوم. الوضع الافتراضي (Vercel Cron مرة يوميًا) يرسل لكل من
+ * فعّل التذكير اليومي. مع ?checkTime=1 (cron خارجي كل دقيقة) يرسل فقط
+ * لمن يطابق وقت تذكيره الدقيقة الحالية بتوقيت القاهرة.
+ */
+export async function sendDaily({ checkTime = false, now = new Date() } = {}) {
+  const blocked = notReady();
+  if (blocked) return blocked;
+  const dateStr = cairoDateString(now);
+  const item = dailyItemForDate(dateStr);
+  const payload = {
+    title: item.kind === "sunnah" ? `رسالة — سنة اليوم: ${item.title}` : `رسالة — حديث اليوم: ${item.title}`,
+    body: `${item.text}\n(${item.source} — ${item.grade})`,
+    url: item.kind === "sunnah" ? `/sunnah/${item.slug}` : `/hadith/${item.slug}`,
+  };
+  const subs = await listSubscriptions();
+  const hhmm = cairoTimeString(now);
+  let sent = 0, skipped = 0, expired = 0, failed = 0;
+  for (const sub of subs) {
+    const prefs = sub.prefs || {};
+    if (prefs.dailyEnabled === false) { skipped++; continue; }
+    if (checkTime && (prefs.dailyTime || "07:00") !== hhmm) { skipped++; continue; }
+    if (!(await claimSend(sub.endpoint, "daily", dateStr))) { skipped++; continue; }
+    const r = await sendOne(sub, payload);
+    if (r === "sent") sent++;
+    else if (r === "expired") expired++;
+    else failed++;
+  }
+  return { ok: true, date: dateStr, item: item.slug, total: subs.length, sent, skipped, expired, failed };
+}
+
+/** تنبيه الأذان لمن دخل وقت صلاته في مدينته في الدقيقة الحالية. */
+export async function sendPrayerReminders({ now = new Date() } = {}) {
+  const blocked = notReady();
+  if (blocked) return blocked;
+  const dateStr = cairoDateString(now);
+  const subs = await listSubscriptions();
+  const byCity = new Map();
+  let sent = 0, skipped = 0, expired = 0, failed = 0;
+  for (const sub of subs) {
+    if (!byCity.has(sub.city)) byCity.set(sub.city, cityPrayerTimes(sub.city, now));
+    const { city, times } = byCity.get(sub.city);
+    const due = duePrayers(times, now);
+    if (!due.length) { skipped++; continue; }
+    const adhan = (sub.prefs || {}).adhan || {};
+    for (const key of due) {
+      const enabled = adhan[key] !== undefined ? adhan[key] : key !== "sunrise";
+      if (!enabled) { skipped++; continue; }
+      if (!(await claimSend(sub.endpoint, "prayer", `${dateStr}:${key}`))) { skipped++; continue; }
+      const r = await sendOne(sub, {
+        title: `حان وقت ${PRAYER_NAMES[key]}`,
+        body: `${city.name} — بتوقيت القاهرة`,
+        url: "/",
+      });
+      if (r === "sent") sent++;
+      else if (r === "expired") expired++;
+      else failed++;
+    }
+  }
+  return { ok: true, date: dateStr, total: subs.length, sent, skipped, expired, failed };
+}
+
+/** حماية نقاط الـ cron: Bearer أو x-cron-secret أو ?secret= */
+export function cronAuthorized(req) {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return false;
+  const auth = req.headers.get("authorization") || "";
+  if (auth === `Bearer ${secret}`) return true;
+  if (req.headers.get("x-cron-secret") === secret) return true;
+  return req.nextUrl.searchParams.get("secret") === secret;
+}

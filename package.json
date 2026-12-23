@@ -4,6 +4,7 @@
     "@fontsource/ibm-plex-sans-arabic": "^5.1.0",
     "adhan": "^4.4.3",
     "next": "^15.1.0",
+    "pg": "^8.23.1",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "web-push": "^3.6.7"

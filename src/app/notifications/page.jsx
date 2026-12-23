@@ -15,10 +15,11 @@ function urlBase64ToUint8Array(base64) {
     return Uint8Array.from(raw, (c) => c.charCodeAt(0));
 }
 export default function NotificationsPage() {
-    const { times, now } = useApp();
+    const { times, now, city } = useApp();
     const [permission, setPermission] = useState("default");
     const [settings, setSettings] = useState(DEFAULTS);
     const [message, setMessage] = useState("");
+    const [pushState, setPushState] = useState(""); // stored | no-database | unsupported | ""
     const daily = ITEMS.find((i) => i.slug === DAILY_ITEM_SLUG) || ITEMS[0];
     useEffect(() => {
         if ("Notification" in window)
@@ -33,7 +34,39 @@ export default function NotificationsPage() {
     const save = (next) => {
         setSettings(next);
         localStorage.setItem("resalah-notif-settings", JSON.stringify(next));
+        syncPrefs(next);
     };
+    const syncPrefs = async (prefs) => {
+        if (!("serviceWorker" in navigator) || !("PushManager" in window))
+            return;
+        try {
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.getSubscription();
+            if (!sub)
+                return;
+            const res = await fetch("/api/push/prefs", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ endpoint: sub.endpoint, city, prefs }),
+            });
+            if (res.status === 404)
+                await subscribePush(prefs);
+            else {
+                const data = await res.json().catch(() => null);
+                if (data?.stored)
+                    setPushState("stored");
+                else if (data?.reason === "no-database")
+                    setPushState("no-database");
+            }
+        }
+        catch { }
+    };
+    // مزامنة المدينة والتفضيلات مع الخادم عند تغيير المدينة أو فتح الصفحة بإذن ممنوح
+    useEffect(() => {
+        if (permission === "granted")
+            syncPrefs(settings);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [city, permission]);
     const enable = async () => {
         if (!("Notification" in window)) {
             setMessage("هذا المتصفح لا يدعم الإشعارات.");
@@ -49,10 +82,12 @@ export default function NotificationsPage() {
             setMessage("الإشعارات محظورة من إعدادات المتصفح — فعّلها من أيقونة القفل بجوار العنوان ثم أعد المحاولة.");
         }
     };
-    const subscribePush = async () => {
+    const subscribePush = async (prefs = settings) => {
         const vapid = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
-        if (!vapid || !("serviceWorker" in navigator) || !("PushManager" in window))
+        if (!vapid || !("serviceWorker" in navigator) || !("PushManager" in window)) {
+            setPushState("unsupported");
             return;
+        }
         try {
             const reg = await navigator.serviceWorker.ready;
             const sub = await reg.pushManager.subscribe({
@@ -62,14 +97,40 @@ export default function NotificationsPage() {
             const res = await fetch("/api/push/subscribe", {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(sub),
+                body: JSON.stringify({ subscription: sub.toJSON(), city, prefs }),
             });
             const data = await res.json().catch(() => null);
-            if (data?.note)
-                setMessage(data.note);
+            if (data?.stored) {
+                setPushState("stored");
+                setMessage("تم تفعيل الإشعارات وحفظ اشتراكك — ستصلك حتى والموقع مغلق.");
+            }
+            else if (data?.reason === "no-database") {
+                setPushState("no-database");
+                if (data?.note)
+                    setMessage(data.note);
+            }
         }
         catch {
-            /* push is best-effort until deployed with VAPID keys */
+            setMessage("تعذّر إتمام الاشتراك في الإشعارات، حاول مرة أخرى.");
+        }
+    };
+    const unsubscribePush = async () => {
+        try {
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                await fetch("/api/push/subscribe", {
+                    method: "DELETE",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ endpoint: sub.endpoint }),
+                }).catch(() => undefined);
+                await sub.unsubscribe();
+            }
+            setPushState("");
+            setMessage("تم إلغاء اشتراك الإشعارات والموقع مغلق. يمكنك إعادة التفعيل في أي وقت.");
+        }
+        catch {
+            setMessage("تعذّر إلغاء الاشتراك، حاول مرة أخرى.");
         }
     };
     const test = async () => {
@@ -160,13 +221,14 @@ export default function NotificationsPage() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 className="text-xl font-bold">إشعارات المتصفح</h2>
-            <p className="muted mt-1 text-sm">الحالة الآن: {statusLabel}</p>
+            <p className="muted mt-1 text-sm">الحالة الآن: {statusLabel}{pushState === "stored" ? " — والاشتراك محفوظ على الخادم، تصلك الإشعارات والموقع مغلق" : pushState === "no-database" ? " — تعمل والموقع مفتوح، وحفظ الاشتراك للموقع المغلق ينتظر قاعدة بيانات الاستضافة" : ""}</p>
           </div>
           <div className="flex gap-2">
             {permission !== "granted" && (<button onClick={enable} className="rounded-full px-5 py-2.5 font-bold text-white" style={{ background: "var(--accent)" }}>
                 فعّل الإشعارات
               </button>)}
             <button onClick={test} className="chip">إشعار تجريبي</button>
+            {permission === "granted" && pushState === "stored" && (<button onClick={unsubscribePush} className="chip">إلغاء الاشتراك</button>)}
           </div>
         </div>
         {message && <p className="accent mt-3 text-sm font-medium">{message}</p>}
@@ -206,9 +268,9 @@ export default function NotificationsPage() {
       <section className="mt-4 rounded-3xl border p-6" style={{ background: "var(--accent-soft)", borderColor: "var(--border)" }}>
         <h2 className="text-lg font-bold">ملحوظة صريحة</h2>
         <p className="mt-2 leading-8">
-          الإشعارات المجدولة تعمل الآن ما دام الموقع مفتوحًا في المتصفح. أما وصولها والموقع مغلق تمامًا فيحتاج نشر
-          الموقع على استضافة بخادم وقاعدة بيانات ومفاتيح Web Push — البنية جاهزة في الكود وتُفعَّل عند النشر. وعلى
-          آيفون: ثبّت الموقع على الشاشة الرئيسية أولًا (مشاركة ← إضافة إلى الشاشة الرئيسية) ثم فعّل الإشعارات من داخله.
+          عند تفعيل الإشعارات يُحفظ اشتراكك على الخادم (مدينتك وتفضيلاتك فقط، بدون حساب أو بيانات شخصية) فتصلك
+          سنة وحديث اليوم وتنبيه الأذان حتى والموقع مغلق تمامًا. وعلى آيفون: ثبّت الموقع على الشاشة الرئيسية أولًا
+          (مشاركة ← إضافة إلى الشاشة الرئيسية) ثم فعّل الإشعارات من داخله.
         </p>
       </section>
     </div>);

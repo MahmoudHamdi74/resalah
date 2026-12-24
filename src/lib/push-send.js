@@ -1,7 +1,7 @@
 import webpush from "web-push";
 import { CalculationMethod, Coordinates, PrayerTimes } from "adhan";
 import { CITIES } from "@/data/cities";
-import { ITEMS } from "@/data/content";
+import { AZKAR, ITEMS } from "@/data/content";
 import { PRAYER_NAMES, PRAYER_ORDER } from "@/lib/prayer";
 import {
   claimSend,
@@ -108,35 +108,123 @@ function notReady() {
   return null;
 }
 
+
+/** خانات الإشعارات اليومية الثلاث بتوقيت القاهرة. */
+export const NOTIFICATION_SLOTS = {
+  morning: { time: "07:00", label: "الصباح" },
+  noon: { time: "13:00", label: "الظهر" },
+  evening: { time: "19:00", label: "المساء" },
+};
+
+function dayNumber(dateStr) {
+  return Math.floor(Date.parse(`${dateStr}T00:00:00Z`) / 86400000);
+}
+function rotate(pool, seed) {
+  return pool[((seed % pool.length) + pool.length) % pool.length];
+}
+
+/** مجمّعات محتوى كل خانة من العناصر الموثّقة فقط. */
+export function slotPools(items = ITEMS, azkar = AZKAR) {
+  const eveningAzkar = (azkar.find((s) => s.section.includes("المساء"))?.items || [])
+    .filter((i) => i.text)
+    .map((i) => ({ ...i, slug: `azkar-${i.id}`, kind: "azkar" }));
+  return {
+    morning: items.filter((i) => i.kind === "sunnah" || i.kind === "hadith"),
+    noon: items.filter((i) => i.kind === "hadith" && i.text.length <= 320),
+    evening: [...items.filter((i) => i.kind === "dua"), ...eveningAzkar],
+  };
+}
+
 /**
- * إشعار اليوم. الوضع الافتراضي (Vercel Cron مرة يوميًا) يرسل لكل من
- * فعّل التذكير اليومي. مع ?checkTime=1 (cron خارجي كل دقيقة) يرسل فقط
- * لمن يطابق وقت تذكيره الدقيقة الحالية بتوقيت القاهرة.
+ * محتوى الخانات الثلاث ليوم معيّن بتدوير حتمي بالتاريخ، مع إزاحة مختلفة
+ * لكل خانة واستبعاد ما اختير في خانة سابقة حتى لا يتكرر عنصر في اليوم.
  */
-export async function sendDaily({ checkTime = false, now = new Date() } = {}) {
+export function slotItemsForDate(dateStr, items = ITEMS, azkar = AZKAR) {
+  const pools = slotPools(items, azkar);
+  const days = dayNumber(dateStr);
+  const used = new Set();
+  const pick = (pool, seed) => {
+    let item = rotate(pool, seed);
+    let guard = 0;
+    while (used.has(item.slug) && guard < pool.length) {
+      seed += 1; guard += 1; item = rotate(pool, seed);
+    }
+    used.add(item.slug);
+    return item;
+  };
+  return {
+    morning: pick(pools.morning, days),
+    noon: pick(pools.noon, days * 7 + 3),
+    evening: pick(pools.evening, days * 13 + 5),
+  };
+}
+
+/**
+ * هل الخانة مفعّلة لهذا المشترك؟ التوافق مع التفضيلات القديمة:
+ * dailyEnabled=false يعني إيقاف اليومي كله، وغياب slots يعني الخانات
+ * الثلاث مفعّلة (الافتراضي الجديد) ما لم يوقفها المستخدم صراحة.
+ */
+export function slotEnabled(prefs = {}, slot) {
+  const slots = prefs.slots || {};
+  if (slots[slot] !== undefined) return slots[slot] !== false;
+  if (prefs.dailyEnabled === false) return false;
+  return true;
+}
+
+export function slotPayload(slot, item) {
+  const kindLabel =
+    slot === "morning"
+      ? item.kind === "sunnah" ? "سنة اليوم" : "حديث اليوم"
+      : slot === "noon"
+        ? "حديث قصير"
+        : item.kind === "dua" ? "دعاء نبوي" : "ذكر المساء";
+  const url =
+    item.kind === "sunnah" ? `/sunnah/${item.slug}`
+    : item.kind === "azkar" ? "/azkar"
+    : `/hadith/${item.slug}`;
+  return {
+    title: `رسالة — ${kindLabel}: ${item.title}`,
+    body: `${item.text}\n(${item.source} — ${item.grade})`,
+    url,
+  };
+}
+
+/**
+ * إرسال خانة واحدة (صباح/ظهر/مساء). مع checkTime لا يرسل إلا في دقيقة
+ * الخانة بتوقيت القاهرة (للصباح يحترم وقت المستخدم القديم dailyTime).
+ * منع التكرار بمفتاح يشمل الخانة والتاريخ.
+ */
+export async function sendSlot(slot, { checkTime = false, now = new Date() } = {}) {
+  if (!NOTIFICATION_SLOTS[slot]) return { ok: false, error: "unknown-slot" };
   const blocked = notReady();
   if (blocked) return blocked;
   const dateStr = cairoDateString(now);
-  const item = dailyItemForDate(dateStr);
-  const payload = {
-    title: item.kind === "sunnah" ? `رسالة — سنة اليوم: ${item.title}` : `رسالة — حديث اليوم: ${item.title}`,
-    body: `${item.text}\n(${item.source} — ${item.grade})`,
-    url: item.kind === "sunnah" ? `/sunnah/${item.slug}` : `/hadith/${item.slug}`,
-  };
+  const item = slotItemsForDate(dateStr)[slot];
+  const payload = slotPayload(slot, item);
   const subs = await listSubscriptions();
   const hhmm = cairoTimeString(now);
   let sent = 0, skipped = 0, expired = 0, failed = 0;
   for (const sub of subs) {
     const prefs = sub.prefs || {};
-    if (prefs.dailyEnabled === false) { skipped++; continue; }
-    if (checkTime && (prefs.dailyTime || "07:00") !== hhmm) { skipped++; continue; }
-    if (!(await claimSend(sub.endpoint, "daily", dateStr))) { skipped++; continue; }
+    if (!slotEnabled(prefs, slot)) { skipped++; continue; }
+    if (checkTime) {
+      const at = slot === "morning" ? prefs.dailyTime || "07:00" : NOTIFICATION_SLOTS[slot].time;
+      if (at !== hhmm) { skipped++; continue; }
+    }
+    if (!(await claimSend(sub.endpoint, `slot-${slot}`, dateStr))) { skipped++; continue; }
     const r = await sendOne(sub, payload);
     if (r === "sent") sent++;
     else if (r === "expired") expired++;
     else failed++;
   }
-  return { ok: true, date: dateStr, item: item.slug, total: subs.length, sent, skipped, expired, failed };
+  return { ok: true, slot, date: dateStr, item: item.slug, total: subs.length, sent, skipped, expired, failed };
+}
+
+/**
+ * إشعار اليوم — توافقًا مع المسار القديم: هو خانة الصباح نفسها.
+ */
+export async function sendDaily(opts = {}) {
+  return sendSlot("morning", opts);
 }
 
 /** تنبيه الأذان لمن دخل وقت صلاته في مدينته في الدقيقة الحالية. */

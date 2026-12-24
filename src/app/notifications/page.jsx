@@ -3,9 +3,15 @@ import React, { useEffect, useMemo, useState } from "react";
 import { useApp } from "@/components/Providers";
 import { PRAYER_NAMES, PRAYER_ORDER, formatCairoTime } from "@/lib/prayer";
 import { DAILY_ITEM_SLUG, ITEMS } from "@/data/content";
+const SLOTS = [
+    { key: "morning", label: "إشعار الصباح", time: "07:00", desc: "سنة أو حديث اليوم" },
+    { key: "noon", label: "إشعار الظهر", time: "13:00", desc: "حديث قصير" },
+    { key: "evening", label: "إشعار المساء", time: "19:00", desc: "دعاء نبوي أو ذكر مسائي" },
+];
 const DEFAULTS = {
     dailyEnabled: true,
     dailyTime: "07:00",
+    slots: { morning: true, noon: true, evening: true },
     adhan: { fajr: true, sunrise: false, dhuhr: true, asr: true, maghrib: true, isha: true },
 };
 function urlBase64ToUint8Array(base64) {
@@ -26,8 +32,14 @@ export default function NotificationsPage() {
             setPermission(Notification.permission);
         try {
             const saved = localStorage.getItem("resalah-notif-settings");
-            if (saved)
-                setSettings({ ...DEFAULTS, ...JSON.parse(saved) });
+            if (saved) {
+                const parsed = JSON.parse(saved);
+                setSettings({
+                    ...DEFAULTS, ...parsed,
+                    slots: { ...DEFAULTS.slots, ...(parsed.slots || {}) },
+                    adhan: { ...DEFAULTS.adhan, ...(parsed.adhan || {}) },
+                });
+            }
         }
         catch { }
     }, []);
@@ -173,13 +185,15 @@ export default function NotificationsPage() {
                 }
             }, delay));
         };
-        if (settings.dailyEnabled) {
-            const [hh, mm] = settings.dailyTime.split(":").map(Number);
+        for (const slot of SLOTS) {
+            if (!settings.slots[slot.key])
+                continue;
+            const [hh, mm] = slot.time.split(":").map(Number);
             const at = new Date();
             at.setHours(hh, mm, 0, 0);
             if (at.getTime() <= Date.now())
                 at.setDate(at.getDate() + 1);
-            schedule(at, "رسالة — حديث اليوم", daily.text);
+            schedule(at, `رسالة — ${slot.desc}`, daily.text);
         }
         for (const key of PRAYER_ORDER) {
             if (settings.adhan[key]) {
@@ -192,13 +206,15 @@ export default function NotificationsPage() {
         if (!times)
             return null;
         const upcoming = [];
-        if (settings.dailyEnabled) {
-            const [hh, mm] = settings.dailyTime.split(":").map(Number);
+        for (const slot of SLOTS) {
+            if (!settings.slots[slot.key])
+                continue;
+            const [hh, mm] = slot.time.split(":").map(Number);
             const at = new Date(now);
             at.setHours(hh, mm, 0, 0);
             if (at.getTime() <= now.getTime())
                 at.setDate(at.getDate() + 1);
-            upcoming.push({ label: "حديث اليوم", at });
+            upcoming.push({ label: slot.label, at });
         }
         for (const key of PRAYER_ORDER) {
             if (settings.adhan[key]) {
@@ -214,7 +230,7 @@ export default function NotificationsPage() {
     return (<div className="mx-auto max-w-3xl">
       <h1 className="text-3xl font-bold">الإشعارات</h1>
       <p className="muted mt-2 leading-7">
-        حديث وسنة كل يوم، وتذكير عند دخول وقت الصلاة — بمحتوى معتمد من مصادرنا فقط، وبمواعيد تتحكم فيها أنت.
+        ثلاث رسائل في اليوم — صباحًا وظهرًا ومساءً — وتذكير عند دخول وقت الصلاة، بمحتوى معتمد من مصادرنا فقط.
       </p>
 
       <section className="card mt-6 p-6">
@@ -238,16 +254,16 @@ export default function NotificationsPage() {
       </section>
 
       <section className="card mt-4 p-6">
-        <h2 className="text-xl font-bold">التذكير اليومي</h2>
-        <div className="mt-4 flex flex-wrap items-center gap-4">
-          <label className="flex items-center gap-2">
-            <input type="checkbox" checked={settings.dailyEnabled} onChange={(e) => save({ ...settings, dailyEnabled: e.target.checked })} className="h-5 w-5"/>
-            حديث وسنة كل يوم
-          </label>
-          <label className="flex items-center gap-2">
-            الساعة
-            <input type="time" value={settings.dailyTime} onChange={(e) => save({ ...settings, dailyTime: e.target.value })} aria-label="وقت التذكير اليومي"/>
-          </label>
+        <h2 className="text-xl font-bold">رسائل اليوم الثلاث</h2>
+        <p className="muted mt-1 text-sm">بتوقيت القاهرة، وكل رسالة بمصدرها ودرجتها. فعّل أو أوقف كل واحدة لوحدها.</p>
+        <div className="mt-4 grid gap-3 sm:grid-cols-3">
+          {SLOTS.map((slot) => (<label key={slot.key} className="card flex items-center justify-between gap-2 p-3">
+              <span>
+                <span className="block font-bold">{slot.label}</span>
+                <span className="muted block text-xs">{slot.time} — {slot.desc}</span>
+              </span>
+              <input type="checkbox" checked={settings.slots[slot.key]} onChange={(e) => { const slots = { ...settings.slots, [slot.key]: e.target.checked }; save({ ...settings, slots, dailyEnabled: slots.morning }); }} className="h-5 w-5" aria-label={slot.label}/>
+            </label>))}
         </div>
       </section>
 
@@ -269,7 +285,7 @@ export default function NotificationsPage() {
         <h2 className="text-lg font-bold">ملحوظة صريحة</h2>
         <p className="mt-2 leading-8">
           عند تفعيل الإشعارات يُحفظ اشتراكك على الخادم (مدينتك وتفضيلاتك فقط، بدون حساب أو بيانات شخصية) فتصلك
-          سنة وحديث اليوم وتنبيه الأذان حتى والموقع مغلق تمامًا. وعلى آيفون: ثبّت الموقع على الشاشة الرئيسية أولًا
+          رسائل اليوم الثلاث وتنبيه الأذان حتى والموقع مغلق تمامًا. وعلى آيفون: ثبّت الموقع على الشاشة الرئيسية أولًا
           (مشاركة ← إضافة إلى الشاشة الرئيسية) ثم فعّل الإشعارات من داخله.
         </p>
       </section>

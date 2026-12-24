@@ -2,6 +2,7 @@
 import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { ITEMS } from "@/data/content";
+import { searchItems } from "@/lib/search";
 export function GradeBadge({ grade, source }) {
     return (<div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
       <span className="rounded-full px-3 py-1 font-semibold text-white" style={{ background: grade === "صحيح" ? "#1f7a4d" : "#1f6e8c" }}>
@@ -24,11 +25,10 @@ export function ItemList({ items, base, emptyText }) {
     const [query, setQuery] = useState("");
     const [category, setCategory] = useState("الكل");
     const categories = useMemo(() => ["الكل", ...Array.from(new Set(items.map((i) => i.category)))], [items]);
-    const filtered = items.filter((i) => (category === "الكل" || i.category === category) &&
-        (query.trim() === "" || i.title.includes(query) || i.text.includes(query)));
+    const filtered = searchItems(items.filter((i) => category === "الكل" || i.category === category), query);
     return (<div>
       <div className="mb-4 flex flex-wrap items-center gap-2">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ابحث في العنوان أو النص…" className="min-w-56 flex-1" aria-label="بحث"/>
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ابحث بالمعنى… مثال: الغناء، الصدقة، بر الوالدين" className="min-w-56 flex-1" aria-label="بحث"/>
         {categories.map((c) => (<button key={c} onClick={() => setCategory(c)} className={`chip ${category === c ? "active" : ""}`}>
             {c}
           </button>))}

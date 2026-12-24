@@ -3,6 +3,7 @@ import React, { useEffect, useState } from "react";
 import { AZKAR, ITEMS } from "@/data/content";
 import { GradeBadge, ItemCard } from "@/components/ItemViews";
 import { cairoToday } from "@/lib/prayer";
+import { searchItems } from "@/lib/search";
 function DhikrCard({ item, ayahText }) {
     const storageKey = `resalah-dhikr-${item.id}-${cairoToday()}`;
     const [count, setCount] = useState(0);
@@ -43,6 +44,7 @@ function DhikrCard({ item, ayahText }) {
 }
 export default function AzkarPage() {
     const [tab, setTab] = useState("azkar");
+    const [query, setQuery] = useState("");
     const [quran, setQuran] = useState(null);
     useEffect(() => {
         fetch("/data/quran-uthmani.json")
@@ -66,13 +68,20 @@ export default function AzkarPage() {
         <button onClick={() => setTab("duas")} className={`chip ${tab === "duas" ? "active" : ""}`}>الأدعية النبوية</button>
       </div>
 
-      {tab === "azkar" ? (AZKAR.map((section) => (<section key={section.section} className="mt-7">
+      <div className="mt-5">
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="ابحث بالمعنى… مثال: النوم، الاستغفار، العافية" className="min-w-56 w-full" aria-label="بحث في الأذكار والأدعية"/>
+      </div>
+      {tab === "azkar" ? (AZKAR.map((section) => {
+            const items = searchItems(section.items.map((i) => ({ ...i, category: section.section, text: i.text || "" })), query);
+            if (items.length === 0) return null;
+            return (<section key={section.section} className="mt-7">
             <h2 className="mb-3 text-xl font-bold">{section.section}</h2>
             <div className="grid gap-4 md:grid-cols-2">
-              {section.items.map((item) => (<DhikrCard key={item.id} item={item} ayahText={ayahText(item)}/>))}
+              {items.map((item) => (<DhikrCard key={item.id} item={item} ayahText={ayahText(item)}/>))}
             </div>
-          </section>))) : (<div className="mt-7 grid gap-4 md:grid-cols-2">
-          {ITEMS.filter((i) => i.kind === "dua").map((item) => (<ItemCard key={item.slug} item={item} base="/hadith"/>))}
+          </section>);
+          })) : (<div className="mt-7 grid gap-4 md:grid-cols-2">
+          {searchItems(ITEMS.filter((i) => i.kind === "dua"), query).map((item) => (<ItemCard key={item.slug} item={item} base="/hadith"/>))}
         </div>)}
       <p className="muted mt-6 text-sm">
         تُستكمل الأذكار قسمًا قسمًا بعد تتبّع كل ذكر إلى مصدره ودرجته — لا ننسخ من تطبيقات أو مدونات.

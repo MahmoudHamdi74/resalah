@@ -1,0 +1,25 @@
+name: Prayer notifications
+
+# ينادي مسار تنبيه الأذان كل 5 دقائق. المسار نفسه يقرر إن كانت صلاة
+# مستحقة خلال نافذة 6 دقائق، ومنع التكرار يضمن إرسالًا واحدًا لكل
+# مشترك/صلاة/يوم، فلا حاجة لأي سر في هذا الملف.
+# ملحوظة: GitHub قد يؤخر الجدولة عند الازدحام، ويعطّل الجداول في
+# الريبو الخامل 60 يومًا في الريبو العام؛ أي دفع جديد يعيد تفعيلها.
+on:
+  schedule:
+    - cron: "*/5 * * * *"
+  workflow_dispatch: {}
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Call prayer reminder endpoint
+        run: |
+          code=$(curl -sS -o /tmp/resp.json -w '%{http_code}' --max-time 60 https://alresalah.vercel.app/api/cron/prayer)
+          echo "HTTP $code"
+          cat /tmp/resp.json
+          test "$code" = "200"

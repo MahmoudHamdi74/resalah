@@ -55,13 +55,25 @@ export function dailyItemForDate(dateStr, items = ITEMS) {
   return pool[((days % pool.length) + pool.length) % pool.length];
 }
 
-/** الصلوات التي دخل وقتها في الدقيقة الحالية. */
-export function duePrayers(times, now = new Date()) {
+/** نافذة استحقاق تنبيه الصلاة: 6 دقائق لتناسب جدولة كل 5 دقائق وتأخيرها. */
+export const PRAYER_WINDOW_MS = 6 * 60000;
+
+/** الصلوات التي دخل وقتها خلال النافذة الأخيرة. */
+export function duePrayers(times, now = new Date(), windowMs = PRAYER_WINDOW_MS) {
   return PRAYER_ORDER.filter((key) => {
     const at = times[key] instanceof Date ? times[key] : new Date(times[key]);
     const diff = now.getTime() - at.getTime();
-    return diff >= 0 && diff < 60000;
+    return diff >= 0 && diff < windowMs;
   });
+}
+
+/**
+ * هل توجد صلاة مستحقة الآن في أي مدينة مدعومة؟ بوابة الاستدعاء دون سر:
+ * خارج النافذة لا يُرسل شيء، وداخلها الإرسال مستحق أصلًا ومحمي بمنع
+ * التكرار لكل مشترك/صلاة/يوم، فلا يستطيع أي مستدعٍ إلا تحفيز المستحق مرة.
+ */
+export function prayerWindowOpen(now = new Date()) {
+  return CITIES.some((city) => duePrayers(cityPrayerTimes(city.id, now).times, now).length > 0);
 }
 
 export function cityPrayerTimes(cityId, now = new Date()) {
@@ -227,7 +239,7 @@ export async function sendDaily(opts = {}) {
   return sendSlot("morning", opts);
 }
 
-/** تنبيه الأذان لمن دخل وقت صلاته في مدينته في الدقيقة الحالية. */
+/** تنبيه الأذان لمن دخل وقت صلاته في مدينته خلال نافذة الاستحقاق. */
 export async function sendPrayerReminders({ now = new Date() } = {}) {
   const blocked = notReady();
   if (blocked) return blocked;

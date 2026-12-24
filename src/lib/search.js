@@ -84,7 +84,7 @@ function expandQuery(query) {
 }
 
 // درجة تطابق عنصر مع بحث: العنوان والوسوم أولًا، ثم التصنيف، ثم النص والشرح.
-export function searchScore(item, query) {
+export function searchScore(item, query, opts = {}) {
   const q = normalizeArabic(query);
   if (!q) return 0;
   const terms = expandQuery(query);
@@ -105,7 +105,9 @@ export function searchScore(item, query) {
     else if (has(keywords, term)) score = Math.max(score, exact ? 90 : 65);
     else if (has(category, term)) score = Math.max(score, exact ? 60 : 45);
     // النص والشرح: للعبارة المكتوبة نفسها فقط، لا للمرادفات، حتى لا تتسع النتائج بلا معنى.
+    // استثناء مكتبة الموسوعة: المرادف داخل النص بدرجة أقل (الموسيقى ← المعازف).
     else if (exact && text.includes(term)) score = Math.max(score, 40);
+    else if (opts.synonymsInText && has(text, term)) score = Math.max(score, 30);
     else if (exact && rest.includes(term)) score = Math.max(score, 20);
   }
   return score;
